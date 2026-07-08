@@ -4,6 +4,7 @@ class PassThePandasGame(
     playerNames: List<String>,
     private val diceRoller: DiceRoller = RandomDiceRoller(),
     dicePerPlayer: Int = 5,
+    private val objective: GameObjective = GameObjective.FirstWinner,
 ) {
     init {
         require(playerNames.size >= 2) { "Pass the Pandas needs at least two players." }
@@ -49,12 +50,13 @@ class PassThePandasGame(
         }
         val updatedEffect = effect.copy(forestDiceTaken = forestDiceTaken)
 
-        val winner = diceAfterTurn.firstOrNull { it.id == player.id && it.dice == 0 }?.id
-        state = if (winner != null) {
-            state.copy(
+        val placedPlayer = diceAfterTurn.firstOrNull { it.id == player.id && it.dice == 0 }?.id
+        state = if (placedPlayer != null) {
+            state.withPlacedPlayer(
                 players = diceAfterTurn,
                 bambooForestDice = nextBambooForestDice,
-                status = GameStatus.Won(winner),
+                playerId = placedPlayer,
+                objective = objective,
             )
         } else {
             state.copy(
@@ -68,11 +70,17 @@ class PassThePandasGame(
     }
 }
 
+enum class GameObjective {
+    FirstWinner,
+    Places,
+}
+
 data class GameState(
     val players: List<PlayerState>,
     val currentPlayerIndex: Int,
     val status: GameStatus,
     val bambooForestDice: Int = 0,
+    val placements: List<PlayerId> = emptyList(),
 ) {
     init {
         require(players.size >= 2) { "Game state needs at least two players." }
@@ -86,9 +94,59 @@ data class GameState(
     val nextPlayer: PlayerState
         get() = players[nextPlayerIndex()]
 
-    fun nextPlayerIndex(): Int = (currentPlayerIndex + 1) % players.size
+    fun nextPlayerIndex(): Int {
+        val start = (currentPlayerIndex + 1) % players.size
+        return players.indices
+            .map { (start + it) % players.size }
+            .firstOrNull { players[it].id !in placements }
+            ?: start
+    }
 
     fun withWinner(playerId: PlayerId): GameState = copy(status = GameStatus.Won(playerId))
+
+    fun withPlacedPlayer(
+        players: List<PlayerState>,
+        bambooForestDice: Int,
+        playerId: PlayerId,
+        objective: GameObjective,
+    ): GameState {
+        val updatedPlacements = placements + playerId
+        if (objective == GameObjective.FirstWinner) {
+            return copy(
+                players = players,
+                bambooForestDice = bambooForestDice,
+                placements = updatedPlacements,
+                status = GameStatus.Won(playerId),
+            )
+        }
+
+        val remainingPlayers = players.filter { it.id !in updatedPlacements }
+        return if (remainingPlayers.size == 1) {
+            copy(
+                players = players,
+                bambooForestDice = bambooForestDice,
+                placements = updatedPlacements + remainingPlayers.single().id,
+                status = GameStatus.PlacesAssigned,
+            )
+        } else {
+            copy(
+                players = players,
+                bambooForestDice = bambooForestDice,
+                placements = updatedPlacements,
+                currentPlayerIndex = nextUnplacedPlayerIndex(players, updatedPlacements),
+            )
+        }
+    }
+
+    private fun nextUnplacedPlayerIndex(
+        players: List<PlayerState>,
+        placements: List<PlayerId>,
+    ): Int {
+        val start = nextPlayerIndex()
+        return players.indices
+            .map { (start + it) % players.size }
+            .first { players[it].id !in placements }
+    }
 
     companion object {
         fun newGame(playerNames: List<String>, dicePerPlayer: Int): GameState =
@@ -114,6 +172,8 @@ sealed interface GameStatus {
     data object InProgress : GameStatus
 
     data class Won(val winner: PlayerId) : GameStatus
+
+    data object PlacesAssigned : GameStatus
 }
 
 data class TurnResult(

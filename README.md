@@ -16,7 +16,11 @@ The initial engine encodes these rules:
 5. `BAMBOO` dice move to the shared bamboo forest in the center of the table.
 6. If a player rolls no bamboo, they take every die currently in the bamboo forest.
 7. `BLANK` dice stay with the active player.
-8. The first player to end her turn with zero dice wins.
+8. By default, the first player to end her turn with zero dice wins.
+
+The engine also supports a places variant with `GameObjective.Places`. In that
+mode, players who finish are recorded in `GameState.placements`, and play
+continues until the final remaining player receives the last place.
 
 ## Build
 

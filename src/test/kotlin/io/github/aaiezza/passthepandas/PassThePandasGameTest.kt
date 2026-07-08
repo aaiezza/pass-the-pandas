@@ -67,6 +67,30 @@ class PassThePandasGameTest {
 
         assertEquals(0, turn.state.players[0].dice)
         assertEquals(GameStatus.Won(PlayerId(0)), turn.state.status)
+        assertEquals(listOf(PlayerId(0)), turn.state.placements)
+    }
+
+    @Test
+    fun `places mode keeps assigning places after the first player finishes`() {
+        val game = PassThePandasGame(
+            playerNames = listOf("Ada", "Grace", "Katherine"),
+            dicePerPlayer = 1,
+            objective = GameObjective.Places,
+            diceRoller = SequenceDiceRoller(
+                listOf(DieFace.WATER),
+                listOf(DieFace.WATER),
+            ),
+        )
+
+        val firstTurn = game.takeTurn()
+        val secondTurn = game.takeTurn()
+
+        assertEquals(GameStatus.InProgress, firstTurn.state.status)
+        assertEquals(listOf(PlayerId(0)), firstTurn.state.placements)
+        assertEquals(PlayerId(1), firstTurn.state.currentPlayer.id)
+
+        assertEquals(GameStatus.PlacesAssigned, secondTurn.state.status)
+        assertEquals(listOf(PlayerId(0), PlayerId(1), PlayerId(2)), secondTurn.state.placements)
     }
 
     @Test
