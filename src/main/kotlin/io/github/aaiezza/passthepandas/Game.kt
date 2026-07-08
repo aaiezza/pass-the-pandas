@@ -28,25 +28,43 @@ class PassThePandasGame(
         }
 
         val effect = TurnEffect.from(roll)
+        val forestDiceTaken = if (effect.bambooDice == 0) state.bambooForestDice else 0
+        val nextBambooForestDice = if (effect.bambooDice == 0) {
+            0
+        } else {
+            state.bambooForestDice + effect.bambooDice
+        }
         val diceAfterTurn = state.players.map { current ->
             when (current.id) {
-                player.id -> current.copy(dice = current.dice - effect.passedDice - effect.removedDice)
+                player.id -> current.copy(
+                    dice = current.dice -
+                        effect.passedDice -
+                        effect.removedDice -
+                        effect.bambooDice +
+                        forestDiceTaken,
+                )
                 state.nextPlayer.id -> current.copy(dice = current.dice + effect.passedDice)
                 else -> current
             }
         }
+        val updatedEffect = effect.copy(forestDiceTaken = forestDiceTaken)
 
-        val winner = diceAfterTurn.firstOrNull { it.dice == 0 }?.id
+        val winner = diceAfterTurn.firstOrNull { it.id == player.id && it.dice == 0 }?.id
         state = if (winner != null) {
-            state.copy(players = diceAfterTurn, status = GameStatus.Won(winner))
+            state.copy(
+                players = diceAfterTurn,
+                bambooForestDice = nextBambooForestDice,
+                status = GameStatus.Won(winner),
+            )
         } else {
             state.copy(
                 players = diceAfterTurn,
+                bambooForestDice = nextBambooForestDice,
                 currentPlayerIndex = state.nextPlayerIndex(),
             )
         }
 
-        return TurnResult(player.id, roll, effect, state)
+        return TurnResult(player.id, roll, updatedEffect, state)
     }
 }
 
@@ -54,10 +72,12 @@ data class GameState(
     val players: List<PlayerState>,
     val currentPlayerIndex: Int,
     val status: GameStatus,
+    val bambooForestDice: Int = 0,
 ) {
     init {
         require(players.size >= 2) { "Game state needs at least two players." }
         require(currentPlayerIndex in players.indices) { "Current player index is out of range." }
+        require(bambooForestDice >= 0) { "Bamboo forest dice cannot be negative." }
     }
 
     val currentPlayer: PlayerState
@@ -106,6 +126,8 @@ data class TurnResult(
 data class TurnEffect(
     val passedDice: Int = 0,
     val removedDice: Int = 0,
+    val bambooDice: Int = 0,
+    val forestDiceTaken: Int = 0,
     val keptDice: Int = 0,
 ) {
     companion object {
@@ -113,7 +135,8 @@ data class TurnEffect(
             TurnEffect(
                 passedDice = roll.count { it == DieFace.PANDA },
                 removedDice = roll.count { it == DieFace.WATER },
-                keptDice = roll.count { it == DieFace.BAMBOO || it == DieFace.BLANK },
+                bambooDice = roll.count { it == DieFace.BAMBOO },
+                keptDice = roll.count { it == DieFace.BLANK },
             )
     }
 }

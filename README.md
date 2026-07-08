@@ -13,11 +13,10 @@ The initial engine encodes these rules:
 2. On a turn, the active player rolls all dice they currently hold.
 3. `PANDA` dice are passed to the next player.
 4. `WATER` dice leave the game.
-5. `BAMBOO` and `BLANK` dice stay with the active player.
-6. The first player with zero dice wins.
-
-If your physical copy uses different face names or turn effects, the model is
-small enough to adjust before the first release.
+5. `BAMBOO` dice move to the shared bamboo forest in the center of the table.
+6. If a player rolls no bamboo, they take every die currently in the bamboo forest.
+7. `BLANK` dice stay with the active player.
+8. The first player to end her turn with zero dice wins.
 
 ## Build
 

@@ -24,11 +24,35 @@ class PassThePandasGameTest {
         val turn = game.takeTurn()
 
         assertEquals(PlayerId(0), turn.player)
-        assertEquals(TurnEffect(passedDice = 2, removedDice = 1, keptDice = 2), turn.effect)
-        assertEquals(2, turn.state.players[0].dice)
+        assertEquals(TurnEffect(passedDice = 2, removedDice = 1, bambooDice = 1, keptDice = 1), turn.effect)
+        assertEquals(1, turn.state.players[0].dice)
         assertEquals(7, turn.state.players[1].dice)
+        assertEquals(1, turn.state.bambooForestDice)
         assertEquals(1, turn.state.currentPlayerIndex)
         assertEquals(GameStatus.InProgress, turn.state.status)
+    }
+
+    @Test
+    fun `bamboo joins the forest until a player rolls no bamboo and takes it`() {
+        val game = PassThePandasGame(
+            playerNames = listOf("Ada", "Grace"),
+            dicePerPlayer = 2,
+            diceRoller = SequenceDiceRoller(
+                listOf(DieFace.BAMBOO, DieFace.BLANK),
+                listOf(DieFace.BLANK, DieFace.BLANK),
+            ),
+        )
+
+        val firstTurn = game.takeTurn()
+        val secondTurn = game.takeTurn()
+
+        assertEquals(1, firstTurn.state.players[0].dice)
+        assertEquals(1, firstTurn.state.bambooForestDice)
+        assertEquals(TurnEffect(bambooDice = 1, keptDice = 1), firstTurn.effect)
+
+        assertEquals(3, secondTurn.state.players[1].dice)
+        assertEquals(0, secondTurn.state.bambooForestDice)
+        assertEquals(TurnEffect(forestDiceTaken = 1, keptDice = 2), secondTurn.effect)
     }
 
     @Test
@@ -57,6 +81,18 @@ private class FixedDiceRoller(
     private val roll: List<DieFace>,
 ) : DiceRoller {
     override fun roll(count: Int): List<DieFace> {
+        assertEquals(count, roll.size)
+        return roll
+    }
+}
+
+private class SequenceDiceRoller(
+    private vararg val rolls: List<DieFace>,
+) : DiceRoller {
+    private var nextRoll = 0
+
+    override fun roll(count: Int): List<DieFace> {
+        val roll = rolls[nextRoll++]
         assertEquals(count, roll.size)
         return roll
     }
