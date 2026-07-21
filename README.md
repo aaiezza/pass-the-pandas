@@ -1,41 +1,107 @@
 # Pass the Pandas
 
-A Kotlin library for modeling and simulating the dice game Pass the Pandas.
+A framework-based Kotlin model of the multiplayer dice game Pass the Pandas. It demonstrates injectable chance, semantic transition traces, shared resources, automatic turn yielding, and both first-winner and complete-placement objectives.
 
-This repository is starting with the game engine only. Bot players can build on top
-of this package without becoming part of the rules model.
+## Rules
 
-## Current Rule Model
+Standard setup distributes the game's twenty dice according to player count:
 
-The initial engine encodes these rules:
+| Players | Dice per player |
+|---:|---:|
+| 2 | 6 |
+| 3 | 6 |
+| 4 | 5 |
+| 5 | 4 |
 
-1. Each player starts with five dice.
-2. On a turn, the active player rolls all dice they currently hold.
-3. `PANDA` dice are passed to the next player.
-4. `WATER` dice leave the game.
-5. `BAMBOO` dice move to the shared bamboo forest in the center of the table.
-6. If a player rolls no bamboo, they take every die currently in the bamboo forest.
-7. `BLANK` dice stay with the active player.
-8. By default, the first player to end her turn with zero dice wins.
+On a turn, the active player rolls every die she holds:
 
-The engine also supports a places variant with `GameObjective.Places`. In that
-mode, players who finish are recorded in `GameState.placements`, and play
-continues until the final remaining player receives the last place.
+- `PANDA` dice are distributed among any other active players chosen by the roller.
+- `WATER` dice leave the game.
+- `BAMBOO` dice enter the shared bamboo forest.
+- If no bamboo is rolled, the player takes every die in the forest.
+- `BLANK` dice remain with the player.
 
-## Build
+Under the standard `FIRST_TO_FINISH` objective, the first player to finish a turn with no dice wins. The optional `COMPLETE_PLACEMENTS` variation records finishers, skips them during turn advancement, and continues until the final remaining player receives the last place.
 
-```bash
-mvn test
+## Players and construction
+
+Callers supply stable `PlayerId` values. `PandaPlayers` records only domain identity and turn order; it does not generate identifiers or retain UI display metadata. A terminal, web application, or persistence adapter may interpret those identifiers or maintain its own profile data.
+
+`StartingDice.Standard` applies the official setup table. Tests and explicit variations can instead use `StartingDice.Fixed(count)`.
+
+## Transition model
+
+A turn without pandas is represented by three semantic transitions. When pandas are rolled, automatic resolution stops at a new authoritative decision state:
+
+```text
+PlayerDriven: RollDice
+    DiceRolled(faces)
+RuleDriven: pass-the-pandas.resolve-roll
+    RollResolved(pendingPandas, ...)
+
+Authoritative state: DISTRIBUTE_PANDAS
+
+PlayerDriven: DistributePandas(assignments)
+    PandasDistributed(assignments)
+RuleDriven: pass-the-pandas.complete-turn
+    TurnCompleted(newPlacements, nextPlayer)
 ```
 
-## Publishing Notes
+The player chooses to roll but does not choose its values. The injected `DiceSource` generates those values during the initiating player-driven transition. `DiceRolled` records the realized outcome, so reducers and history replay never invoke randomness again.
 
-The Maven build is prepared for Maven Central with:
+Water, bamboo, and blank consequences remain one simultaneous rule-driven transition. Panda distribution is separate because the roller observes the outcome and chooses how to divide those dice. The state retains the pending panda count, turn owner, and decision actor so the game can be persisted and resumed before that choice.
 
-- source jar generation
-- Dokka javadoc jar generation
-- GPG artifact signing
-- Sonatype Central publishing plugin
+## Deterministic randomness
 
-Signing is skipped by default for local development. Use `-Dgpg.skip=false` when
-running a release build with your Maven Central and GPG credentials configured.
+Production code may use the default random source:
+
+```kotlin
+RandomDiceSource()
+```
+
+Simulations and tests may inject a seed or a fixed implementation:
+
+```kotlin
+RandomDiceSource(seed = 8675309)
+DiceSource { count -> List(count) { DieFace.WATER } }
+```
+
+Persist and replay the emitted events—not the random source’s internal state—to reproduce completed turns.
+
+## Usage
+
+```kotlin
+val (game, initial) = PassThePandas.newGame(
+    players = listOf(
+        PlayerId("ada"),
+        PlayerId("grace"),
+        PlayerId("katherine"),
+    ),
+    diceSource = RandomDiceSource(),
+)
+val progression = GameEngine(game).playWithTrace(
+    initial,
+    initial.currentPlayer!!,
+    RollDice,
+)
+val nextState = progression.resultingState
+
+if (nextState.phase == PassThePandasPhase.DISTRIBUTE_PANDAS) {
+    val roller = nextState.currentPlayer!!
+    val recipient = nextState.registry.activeOpponents(roller, nextState.placements).first()
+    val completedTurn = GameEngine(game).play(
+        nextState,
+        roller,
+        DistributePandas(mapOf(recipient to nextState.pendingPandas)),
+    )
+}
+```
+
+## Verification and terminal playtest
+
+```bash
+mvn verify
+mvn -Pterminal test-compile exec:java
+```
+
+The terminal profile runs a seeded computer self-play game and prints every player- and rule-driven transition.

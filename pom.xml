@@ -49,6 +49,7 @@
         <kotlin.compiler.daemon>false</kotlin.compiler.daemon>
         <kotlin.version>2.2.21</kotlin.version>
         <junit.version>6.0.1</junit.version>
+        <exec.version>3.6.3</exec.version>
         <dokka.version>2.1.0</dokka.version>
         <gpg.skip>true</gpg.skip>
     </properties>
@@ -145,6 +146,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.aiezza.games</groupId>
+            <artifactId>board-game-framework</artifactId>
+            <version>1.0.0-SNAPSHOT</version>
+        </dependency>
+        <dependency>
             <groupId>org.jetbrains.kotlin</groupId>
             <artifactId>kotlin-stdlib-jdk8</artifactId>
             <version>${kotlin.version}</version>
@@ -162,4 +168,23 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <profiles>
+        <profile>
+            <id>terminal</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>${exec.version}</version>
+                        <configuration>
+                            <mainClass>games.passthepandas.PassThePandasTerminalPlaytest</mainClass>
+                            <classpathScope>test</classpathScope>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
