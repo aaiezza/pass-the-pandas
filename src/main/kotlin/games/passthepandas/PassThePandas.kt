@@ -144,36 +144,29 @@ sealed interface PassThePandasEvent : GameEvent {
 
 sealed interface PassThePandasStatus {
     val turn: TurnContext?
-    val owner: PlayerId?
 
     data class AwaitingRoll(override val turn: TurnContext) : PassThePandasStatus {
-        override val owner get() = turn.owner
     }
 
     data class ResolvingRoll(val player: PlayerId) : PassThePandasStatus {
-        override val turn = null
-        override val owner get() = player
+        override val turn = TurnContext.resolving(player)
     }
 
     data class AwaitingPandaDistribution(
         override val turn: TurnContext,
         val pandas: Int,
     ) : PassThePandasStatus {
-        override val owner get() = turn.owner
-
         init {
             require(pandas > 0) { "At least one panda must be pending distribution." }
         }
     }
 
     data class ResolvingPandaDistribution(val player: PlayerId) : PassThePandasStatus {
-        override val turn = null
-        override val owner get() = player
+        override val turn = TurnContext.resolving(player)
     }
 
     data class Completed(val winner: PlayerId) : PassThePandasStatus {
         override val turn = null
-        override val owner = null
     }
 }
 
@@ -189,7 +182,6 @@ data class PassThePandasState(
     override val history: EventHistory<PassThePandasEvent> = EventHistory(),
 ) : HistoryWritableState<PassThePandasEvent> {
     override val turn: TurnContext? get() = status.turn
-    override val turnOwner: PlayerId? get() = status.owner
 
     init {
         require(diceByPlayer.keys == registry.players) { "Every registered player needs a dice count." }
