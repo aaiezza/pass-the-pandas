@@ -6,7 +6,9 @@ import games.core.GameOutcome
 import games.core.PlayerId
 import games.core.RuleId
 import games.core.TransitionCause
+import games.core.TurnContext
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -30,7 +32,7 @@ class PassThePandasIntegrationTest {
             ),
             PassThePandasConfiguration(startingDice = StartingDice.Fixed(5)),
         )
-        val actor = initial.turnOwner!!
+        val actor = initial.requireDecisionActor()
 
         val engine = GameEngine(game)
 
@@ -44,7 +46,11 @@ class PassThePandasIntegrationTest {
             rollProgression.steps.map { it.cause },
         )
         val awaitingDistribution = rollProgression.resultingState
-        assertEquals(PassThePandasPhase.DISTRIBUTE_PANDAS, awaitingDistribution.phase)
+        val distributionStatus = assertInstanceOf(
+            PassThePandasStatus.AwaitingPandaDistribution::class.java,
+            awaitingDistribution.status,
+        )
+        assertEquals(2, distributionStatus.pandas)
         assertEquals(2, awaitingDistribution.pendingPandas)
         assertEquals(actor, awaitingDistribution.turnOwner)
         assertEquals(setOf(actor), awaitingDistribution.decisionActors)
@@ -52,6 +58,9 @@ class PassThePandasIntegrationTest {
         assertEquals(5, awaitingDistribution.diceHeldBy(grace))
         assertEquals(1, awaitingDistribution.bambooForestDice)
         assertEquals(1, awaitingDistribution.removedDice)
+        assertTrue(rollProgression.steps.first().resultingState.status is PassThePandasStatus.ResolvingRoll)
+        assertTrue(rollProgression.steps.first().resultingState.decisionActors.isEmpty())
+        assertEquals(actor, rollProgression.steps.first().resultingState.turnOwner)
 
         val distribution = DistributePandas(mapOf(grace to 2))
         val distributionProgression = engine.playWithTrace(awaitingDistribution, actor, distribution)
@@ -66,6 +75,12 @@ class PassThePandasIntegrationTest {
         assertEquals(7, distributionProgression.resultingState.diceHeldBy(grace))
         assertEquals(grace, distributionProgression.resultingState.turnOwner)
         assertEquals(4, distributionProgression.resultingState.history.transitions.size)
+        assertTrue(
+            distributionProgression.steps.first().resultingState.status is
+                PassThePandasStatus.ResolvingPandaDistribution,
+        )
+        assertTrue(distributionProgression.steps.first().resultingState.decisionActors.isEmpty())
+        assertEquals(actor, distributionProgression.steps.first().resultingState.turnOwner)
     }
 
     @Test
@@ -76,7 +91,7 @@ class PassThePandasIntegrationTest {
             PassThePandasConfiguration(startingDice = StartingDice.Fixed(2)),
         )
         val engine = GameEngine(game)
-        val actor = initial.turnOwner!!
+        val actor = initial.requireDecisionActor()
         val awaitingDistribution = engine.play(initial, actor, RollDice)
         val distribution = DistributePandas(
             mapOf(
@@ -102,7 +117,7 @@ class PassThePandasIntegrationTest {
             PassThePandasConfiguration(startingDice = StartingDice.Fixed(2)),
         )
         val engine = GameEngine(game)
-        val actor = initial.turnOwner!!
+        val actor = initial.requireDecisionActor()
         val awaitingDistribution = engine.play(initial, actor, RollDice)
         val progression = engine.playWithTrace(
             awaitingDistribution,
@@ -128,7 +143,7 @@ class PassThePandasIntegrationTest {
             PassThePandasConfiguration(startingDice = StartingDice.Fixed(2)),
         )
         val engine = GameEngine(game)
-        val actor = initial.turnOwner!!
+        val actor = initial.requireDecisionActor()
         val awaitingDistribution = engine.play(initial, actor, RollDice)
 
         assertThrows(IllegalArgumentException::class.java) {
@@ -151,8 +166,8 @@ class PassThePandasIntegrationTest {
         )
         val engine = GameEngine(game)
 
-        val afterAda = engine.play(initial, initial.turnOwner!!, RollDice)
-        val afterGrace = engine.play(afterAda, afterAda.turnOwner!!, RollDice)
+        val afterAda = engine.play(initial, initial.requireDecisionActor(), RollDice)
+        val afterGrace = engine.play(afterAda, afterAda.requireDecisionActor(), RollDice)
 
         assertEquals(1, afterAda.bambooForestDice)
         assertEquals(1, afterAda.diceHeldBy(ada))
@@ -168,15 +183,65 @@ class PassThePandasIntegrationTest {
             FixedDiceSource(DieFace.WATER, DieFace.WATER),
             PassThePandasConfiguration(startingDice = StartingDice.Fixed(2)),
         )
-        val actor = initial.turnOwner!!
+        val actor = initial.requireDecisionActor()
 
-        val result = GameEngine(game).play(initial, actor, RollDice)
+        val progression = GameEngine(game).playWithTrace(initial, actor, RollDice)
+        val result = progression.resultingState
 
         assertEquals(listOf(actor), result.placements)
+        assertEquals(PassThePandasStatus.Completed(actor), result.status)
         assertEquals(GameOutcome.PlayerWon(actor), game.outcome(result))
         assertEquals(null, result.turn)
         assertEquals(1, result.turnNumber.value)
         assertEquals(initial.totalDice(), result.totalDice())
+        assertTrue(progression.steps.last().events.single() is PassThePandasEvent.GameCompleted)
+    }
+
+    @Test
+    fun `a roll without pandas remains rule driven until the next player may roll`() {
+        val (game, initial) = PassThePandas.newGame(
+            listOf(ada, grace),
+            FixedDiceSource(DieFace.BLANK),
+            PassThePandasConfiguration(startingDice = StartingDice.Fixed(1)),
+        )
+
+        val progression = GameEngine(game).playWithTrace(initial, ada, RollDice)
+
+        assertEquals(3, progression.steps.size)
+        assertTrue(progression.steps[0].resultingState.status is PassThePandasStatus.ResolvingRoll)
+        assertTrue(progression.steps[1].resultingState.status is PassThePandasStatus.ResolvingRoll)
+        assertEquals(
+            PassThePandasStatus.AwaitingRoll(TurnContext(grace)),
+            progression.resultingState.status,
+        )
+        assertTrue(progression.steps.take(2).all { it.resultingState.decisionActors.isEmpty() })
+        assertTrue(progression.steps.take(2).all { it.resultingState.turnOwner == ada })
+    }
+
+    @Test
+    fun `lifecycle statuses reject contradictory player and completion data`() {
+        val registry = PandaPlayers(listOf(ada, grace))
+        val dice = mapOf(ada to 1, grace to 1)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PassThePandasState(
+                registry = registry,
+                diceByPlayer = dice,
+                placements = listOf(ada),
+                status = PassThePandasStatus.AwaitingRoll(TurnContext(ada)),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PassThePandasStatus.AwaitingPandaDistribution(TurnContext(ada), pandas = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PassThePandasState(
+                registry = registry,
+                diceByPlayer = dice,
+                placements = listOf(ada),
+                status = PassThePandasStatus.Completed(grace),
+            )
+        }
     }
 
     @Test
@@ -194,8 +259,8 @@ class PassThePandasIntegrationTest {
         )
         val engine = GameEngine(game)
 
-        val afterAda = engine.play(initial, initial.turnOwner!!, RollDice)
-        val completed = engine.play(afterAda, afterAda.turnOwner!!, RollDice)
+        val afterAda = engine.play(initial, initial.requireDecisionActor(), RollDice)
+        val completed = engine.play(afterAda, afterAda.requireDecisionActor(), RollDice)
 
         assertEquals(listOf(ada), afterAda.placements)
         assertEquals(grace, afterAda.turnOwner)
@@ -204,6 +269,7 @@ class PassThePandasIntegrationTest {
             completed.placements,
         )
         assertEquals(GameOutcome.PlayerWon(ada), game.outcome(completed))
+        assertEquals(PassThePandasStatus.Completed(ada), completed.status)
         assertEquals(null, completed.turn)
     }
 
@@ -224,10 +290,10 @@ class PassThePandasIntegrationTest {
         )
         val engine = GameEngine(game)
 
-        val afterAda = engine.play(initial, initial.turnOwner!!, RollDice)
-        val afterGrace = engine.play(afterAda, afterAda.turnOwner!!, RollDice)
-        val afterKatherine = engine.play(afterGrace, afterGrace.turnOwner!!, RollDice)
-        val afterDorothy = engine.play(afterKatherine, afterKatherine.turnOwner!!, RollDice)
+        val afterAda = engine.play(initial, initial.requireDecisionActor(), RollDice)
+        val afterGrace = engine.play(afterAda, afterAda.requireDecisionActor(), RollDice)
+        val afterKatherine = engine.play(afterGrace, afterGrace.requireDecisionActor(), RollDice)
+        val afterDorothy = engine.play(afterKatherine, afterKatherine.requireDecisionActor(), RollDice)
 
         assertEquals(listOf(ada), afterDorothy.placements)
         assertEquals(grace, afterDorothy.turnOwner)
@@ -243,10 +309,10 @@ class PassThePandasIntegrationTest {
         )
 
         val engine = GameEngine(game)
-        val afterRoll = engine.play(initial, initial.turnOwner!!, RollDice)
+        val afterRoll = engine.play(initial, initial.requireDecisionActor(), RollDice)
         val result = engine.play(
             afterRoll,
-            afterRoll.turnOwner!!,
+            afterRoll.requireDecisionActor(),
             DistributePandas(mapOf(grace to 1)),
         )
         val replayed = result.history.states(initial, game::reduce).last()
@@ -295,7 +361,7 @@ class PassThePandasIntegrationTest {
         )
 
         val error = assertThrows(IllegalArgumentException::class.java) {
-            GameEngine(game).play(initial, initial.turnOwner!!, RollDice)
+            GameEngine(game).play(initial, initial.requireDecisionActor(), RollDice)
         }
 
         assertTrue(error.message.orEmpty().contains("returned 0 results for 1 dice"))
@@ -303,6 +369,9 @@ class PassThePandasIntegrationTest {
 }
 
 private fun PassThePandasState.totalDice(): Int = diceByPlayer.values.sum() + bambooForestDice + removedDice + pendingPandas
+
+private fun PassThePandasState.requireDecisionActor(): PlayerId =
+    requireNotNull(currentPlayer) { "Expected exactly one player decision actor." }
 
 private class FixedDiceSource(vararg roll: DieFace) : DiceSource {
     private val result = roll.toList()

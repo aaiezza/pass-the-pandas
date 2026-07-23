@@ -21,9 +21,13 @@ object PassThePandasTerminalPlaytest {
         println(PassThePandasTerminalRenderer.render(state))
         while (game.outcome(state) == GameOutcome.InProgress) {
             val actor = requireNotNull(state.currentPlayer)
-            val intent = when (state.phase) {
-                PassThePandasPhase.ROLL -> RollDice
-                PassThePandasPhase.DISTRIBUTE_PANDAS -> choosePandaDistribution(state, actor)
+            val intent = when (state.status) {
+                is PassThePandasStatus.AwaitingRoll -> RollDice
+                is PassThePandasStatus.AwaitingPandaDistribution -> choosePandaDistribution(state, actor)
+                is PassThePandasStatus.ResolvingRoll,
+                is PassThePandasStatus.ResolvingPandaDistribution,
+                is PassThePandasStatus.Completed,
+                -> error("The terminal received a state that does not await player intent: ${state.status}")
             }
             val progression = engine.playWithTrace(state, actor, intent)
             print(PassThePandasTerminalRenderer.render(progression))
@@ -82,18 +86,37 @@ internal object PassThePandasTerminalRenderer {
             event.newPlacements.forEach { placement ->
                 append("${placement.player.value} takes place ${placement.place}. ")
             }
-            append(event.nextPlayer?.let { "Turn passes to ${it.value}" } ?: "Game complete")
+            append("Turn passes to ${event.nextPlayer.value}")
+        }
+        is PassThePandasEvent.GameCompleted -> buildString {
+            event.newPlacements.forEach { placement ->
+                append("${placement.player.value} takes place ${placement.place}. ")
+            }
+            append("Game complete; ${event.winner.value} wins")
         }
     }
 
     fun render(state: PassThePandasState): String = buildString {
+        appendLine("  Status: ${describeStatus(state.status)}")
         appendLine("  Dice: ${state.registry.turnOrder.joinToString { "${it.value}=${state.diceHeldBy(it)}" }}")
         appendLine("  Bamboo forest: ${state.bambooForestDice}; removed: ${state.removedDice}")
         if (state.pendingPandas > 0) appendLine("  Pending panda distribution: ${state.pendingPandas}")
         if (state.placements.isNotEmpty()) {
             appendLine("  Places: ${state.placements.joinToString { it.value }}")
         }
-        append("  Turn: ${state.turnOwner?.value ?: "none"}\n")
+        append("  Turn owner: ${state.turnOwner?.value ?: "none"}; decision actors: ")
+        append("${state.decisionActors.joinToString { it.value }.ifEmpty { "none" }}\n")
     }
 
+    private fun describeStatus(status: PassThePandasStatus): String = when (status) {
+        is PassThePandasStatus.AwaitingRoll -> "awaiting roll"
+        is PassThePandasStatus.ResolvingRoll -> "resolving ${status.player.value}'s roll"
+        is PassThePandasStatus.AwaitingPandaDistribution ->
+            "awaiting ${status.turn.owner.value}'s distribution of ${status.pandas} panda(s)"
+
+        is PassThePandasStatus.ResolvingPandaDistribution ->
+            "resolving ${status.player.value}'s panda distribution"
+
+        is PassThePandasStatus.Completed -> "complete; ${status.winner.value} won"
+    }
 }

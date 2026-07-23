@@ -39,7 +39,7 @@ PlayerDriven: RollDice
 RuleDriven: pass-the-pandas.resolve-roll
     RollResolved(pendingPandas, ...)
 
-Authoritative state: DISTRIBUTE_PANDAS
+Authoritative state: AwaitingPandaDistribution
 
 PlayerDriven: DistributePandas(assignments)
     PandasDistributed(assignments)
@@ -50,6 +50,24 @@ RuleDriven: pass-the-pandas.complete-turn
 The player chooses to roll but does not choose its values. The injected `DiceSource` generates those values during the initiating player-driven transition. `DiceRolled` records the realized outcome, so reducers and history replay never invoke randomness again.
 
 Water, bamboo, and blank consequences remain one simultaneous rule-driven transition. Panda distribution is separate because the roller observes the outcome and chooses how to divide those dice. The state retains the pending panda count, turn owner, and decision actor so the game can be persisted and resumed before that choice.
+
+## Lifecycle model
+
+`PassThePandasState.status` exhaustively describes what the game is waiting for:
+
+| Status | Decision actor | Meaning |
+|---|---|---|
+| `AwaitingRoll` | Turn owner | The authoritative state at the start of an active player's turn. |
+| `ResolvingRoll` | None | A trace state while the current owner's recorded dice outcome and automatic roll rules resolve. |
+| `AwaitingPandaDistribution` | Turn owner | An authoritative state containing the positive number of pandas the roller must assign. |
+| `ResolvingPandaDistribution` | None | A trace state after the current owner's assignment while placement and turn-completion rules resolve. |
+| `Completed` | None | The game is terminal and records the first-place winner. |
+
+The pending panda count belongs only to `AwaitingPandaDistribution`; it cannot contradict a separate phase or nullable turn. `TurnCompleted` always names a real next player, while terminal progression emits `GameCompleted`.
+
+Resolving statuses retain the turn owner for history and explanation while exposing no decision actors. The owner does not yield merely because deterministic rules are running.
+
+The statuses remain flat rather than nesting panda distribution beneath roll resolution. Both descriptions are conceptually accurate, but the flat model is currently more direct and exhaustive. Nested phases should be introduced only if later rules or variants need independent ordering, resumption, or extension within roll resolution.
 
 ## Deterministic randomness
 
@@ -81,13 +99,13 @@ val (game, initial) = PassThePandas.newGame(
 )
 val progression = GameEngine(game).playWithTrace(
     initial,
-    initial.currentPlayer!!,
+    requireNotNull(initial.currentPlayer),
     RollDice,
 )
 val nextState = progression.resultingState
 
-if (nextState.phase == PassThePandasPhase.DISTRIBUTE_PANDAS) {
-    val roller = nextState.currentPlayer!!
+if (nextState.status is PassThePandasStatus.AwaitingPandaDistribution) {
+    val roller = requireNotNull(nextState.currentPlayer)
     val recipient = nextState.registry.activeOpponents(roller, nextState.placements).first()
     val completedTurn = GameEngine(game).play(
         nextState,

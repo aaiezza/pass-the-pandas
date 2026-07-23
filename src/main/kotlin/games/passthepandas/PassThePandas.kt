@@ -10,13 +10,11 @@ import games.core.LegalIntent
 import games.core.PlayerId
 import games.core.PlayerIntent
 import games.core.PlayerRegistry
-import games.core.PhasedGameState
 import games.core.Resolution
 import games.core.ResolutionStep
 import games.core.RuleId
 import games.core.TurnContext
 import games.core.TurnNumber
-import games.core.TurnPhase
 import kotlin.random.Random
 
 enum class DieFace {
@@ -70,11 +68,6 @@ sealed interface StartingDice {
 
         override fun perPlayer(playerCount: Int): Int = perPlayer
     }
-}
-
-enum class PassThePandasPhase : TurnPhase {
-    ROLL,
-    DISTRIBUTE_PANDAS,
 }
 
 data class PassThePandasConfiguration(
@@ -140,8 +133,48 @@ sealed interface PassThePandasEvent : GameEvent {
 
     data class TurnCompleted(
         val newPlacements: List<Placement> = emptyList(),
-        val nextPlayer: PlayerId?,
+        val nextPlayer: PlayerId,
     ) : PassThePandasEvent
+
+    data class GameCompleted(
+        val newPlacements: List<Placement>,
+        val winner: PlayerId,
+    ) : PassThePandasEvent
+}
+
+sealed interface PassThePandasStatus {
+    val turn: TurnContext?
+    val owner: PlayerId?
+
+    data class AwaitingRoll(override val turn: TurnContext) : PassThePandasStatus {
+        override val owner get() = turn.owner
+    }
+
+    data class ResolvingRoll(val player: PlayerId) : PassThePandasStatus {
+        override val turn = null
+        override val owner get() = player
+    }
+
+    data class AwaitingPandaDistribution(
+        override val turn: TurnContext,
+        val pandas: Int,
+    ) : PassThePandasStatus {
+        override val owner get() = turn.owner
+
+        init {
+            require(pandas > 0) { "At least one panda must be pending distribution." }
+        }
+    }
+
+    data class ResolvingPandaDistribution(val player: PlayerId) : PassThePandasStatus {
+        override val turn = null
+        override val owner get() = player
+    }
+
+    data class Completed(val winner: PlayerId) : PassThePandasStatus {
+        override val turn = null
+        override val owner = null
+    }
 }
 
 data class PassThePandasState(
@@ -150,41 +183,65 @@ data class PassThePandasState(
     val bambooForestDice: Int = 0,
     val removedDice: Int = 0,
     val lastRoll: List<DieFace> = emptyList(),
-    val pendingPandas: Int = 0,
     val placements: List<PlayerId> = emptyList(),
-    override val phase: PassThePandasPhase = PassThePandasPhase.ROLL,
-    override val turn: TurnContext?,
+    val status: PassThePandasStatus,
     override val turnNumber: TurnNumber = TurnNumber(0),
     override val history: EventHistory<PassThePandasEvent> = EventHistory(),
-) : PhasedGameState<PassThePandasEvent, PassThePandasPhase>,
-    HistoryWritableState<PassThePandasEvent> {
+) : HistoryWritableState<PassThePandasEvent> {
+    override val turn: TurnContext? get() = status.turn
+    override val turnOwner: PlayerId? get() = status.owner
+
     init {
         require(diceByPlayer.keys == registry.players) { "Every registered player needs a dice count." }
         require(diceByPlayer.values.all { it >= 0 }) { "Player dice counts cannot be negative." }
         require(bambooForestDice >= 0) { "The bamboo forest dice count cannot be negative." }
         require(removedDice >= 0) { "The removed dice count cannot be negative." }
-        require(pendingPandas >= 0) { "The pending panda count cannot be negative." }
-        require((phase == PassThePandasPhase.DISTRIBUTE_PANDAS) == (pendingPandas > 0)) {
-            "Pandas must be pending exactly during the distribution phase."
-        }
         require(placements.distinct().size == placements.size) { "A player can receive only one place." }
         require(placements.all { it in registry.players }) { "Only registered players can be placed." }
-        require(turn == null || turn.owner !in placements) { "A placed player cannot own the turn." }
+        when (val status = status) {
+            is PassThePandasStatus.AwaitingRoll -> requireActiveTurn(status.turn)
+            is PassThePandasStatus.AwaitingPandaDistribution -> requireActiveTurn(status.turn)
+            is PassThePandasStatus.ResolvingRoll -> requireActivePlayer(status.player)
+            is PassThePandasStatus.ResolvingPandaDistribution -> requireActivePlayer(status.player)
+            is PassThePandasStatus.Completed -> {
+                require(status.winner in registry.players) { "The winner must be a registered player." }
+                require(placements.firstOrNull() == status.winner) { "The winner must hold first place." }
+            }
+        }
     }
 
     override fun withHistory(history: EventHistory<PassThePandasEvent>) = copy(history = history)
 
     fun diceHeldBy(player: PlayerId): Int = diceByPlayer.getValue(player)
+
+    val pendingPandas: Int
+        get() = (status as? PassThePandasStatus.AwaitingPandaDistribution)?.pandas ?: 0
+
+    private fun requireActiveTurn(turn: TurnContext) {
+        require(turn.owner !in placements) { "A placed player cannot own the turn." }
+        require(turn.owner in registry.players) { "The turn owner must be a registered player." }
+        require(turn.decisionActors == setOf(turn.owner)) { "Only the turn owner may act." }
+    }
+
+    private fun requireActivePlayer(player: PlayerId) {
+        require(player in registry.players) { "The resolving player must be registered." }
+        require(player !in placements) { "A placed player cannot be resolving a turn." }
+    }
 }
 
 class PassThePandas(
     override val configuration: PassThePandasConfiguration,
     private val diceSource: DiceSource,
 ) : ConfigurableGameDefinition<PassThePandasState, PassThePandasIntent, PassThePandasEvent, PassThePandasConfiguration> {
-    override fun legalIntents(state: PassThePandasState): Set<LegalIntent<PassThePandasIntent>> = when {
-        outcome(state) != GameOutcome.InProgress -> emptySet()
-        state.phase == PassThePandasPhase.ROLL -> setOf(LegalIntent(RollDice))
-        else -> pandaDistributions(state).mapTo(mutableSetOf(), ::LegalIntent)
+    override fun legalIntents(state: PassThePandasState): Set<LegalIntent<PassThePandasIntent>> = when (state.status) {
+        is PassThePandasStatus.AwaitingRoll -> setOf(LegalIntent(RollDice))
+        is PassThePandasStatus.AwaitingPandaDistribution ->
+            pandaDistributions(state).mapTo(mutableSetOf(), ::LegalIntent)
+
+        is PassThePandasStatus.ResolvingRoll,
+        is PassThePandasStatus.ResolvingPandaDistribution,
+        is PassThePandasStatus.Completed,
+        -> emptySet()
     }
 
     override fun resolve(
@@ -217,7 +274,7 @@ class PassThePandas(
             ResolutionStep.PlayerDriven(listOf(rolled)),
             ResolutionStep.RuleDriven(RESOLVE_ROLL_RULE, listOf(resolved)),
         )
-        if (afterResolution.pendingPandas == 0) {
+        if (afterResolution.status is PassThePandasStatus.ResolvingRoll) {
             steps += ResolutionStep.RuleDriven(COMPLETE_TURN_RULE, completionEvents(afterResolution, actor))
         }
         return Resolution(steps)
@@ -239,39 +296,45 @@ class PassThePandas(
     }
 
     override fun reduce(state: PassThePandasState, event: PassThePandasEvent): PassThePandasState = when (event) {
-        is PassThePandasEvent.DiceRolled -> state.copy(lastRoll = event.faces)
+        is PassThePandasEvent.DiceRolled -> state.copy(
+            lastRoll = event.faces,
+            status = PassThePandasStatus.ResolvingRoll(event.player),
+        )
 
         is PassThePandasEvent.RollResolved -> state.copy(
             diceByPlayer = state.diceByPlayer + (event.player to (event.keptDice + event.forestDiceTaken)),
             bambooForestDice = if (event.forestDiceTaken > 0) 0 else state.bambooForestDice + event.bambooDice,
             removedDice = state.removedDice + event.removedDice,
-            pendingPandas = event.pendingPandas,
-            phase = if (event.pendingPandas > 0) PassThePandasPhase.DISTRIBUTE_PANDAS else PassThePandasPhase.ROLL,
+            status = if (event.pendingPandas > 0) {
+                PassThePandasStatus.AwaitingPandaDistribution(TurnContext(event.player), event.pendingPandas)
+            } else {
+                PassThePandasStatus.ResolvingRoll(event.player)
+            },
         )
 
         is PassThePandasEvent.PandasDistributed -> state.copy(
             diceByPlayer = event.assignments.entries.fold(state.diceByPlayer) { dice, (recipient, count) ->
                 dice + (recipient to (dice.getValue(recipient) + count))
             },
-            pendingPandas = 0,
-            phase = PassThePandasPhase.ROLL,
+            status = PassThePandasStatus.ResolvingPandaDistribution(event.player),
         )
 
         is PassThePandasEvent.TurnCompleted -> state.copy(
             placements = state.placements + event.newPlacements.map(PassThePandasEvent.Placement::player),
-            turn = event.nextPlayer?.let(::TurnContext),
+            status = PassThePandasStatus.AwaitingRoll(TurnContext(event.nextPlayer)),
             turnNumber = TurnNumber(state.turnNumber.value + 1),
-            phase = PassThePandasPhase.ROLL,
+        )
+
+        is PassThePandasEvent.GameCompleted -> state.copy(
+            placements = state.placements + event.newPlacements.map(PassThePandasEvent.Placement::player),
+            status = PassThePandasStatus.Completed(event.winner),
+            turnNumber = TurnNumber(state.turnNumber.value + 1),
         )
     }
 
-    override fun outcome(state: PassThePandasState): GameOutcome = when (configuration.objective) {
-        PassThePandasObjective.FIRST_TO_FINISH -> state.placements.firstOrNull()?.let(GameOutcome::PlayerWon) ?: GameOutcome.InProgress
-        PassThePandasObjective.COMPLETE_PLACEMENTS -> if (state.placements.size == state.registry.players.size) {
-            GameOutcome.PlayerWon(state.placements.first())
-        } else {
-            GameOutcome.InProgress
-        }
+    override fun outcome(state: PassThePandasState): GameOutcome = when (val status = state.status) {
+        is PassThePandasStatus.Completed -> GameOutcome.PlayerWon(status.winner)
+        else -> GameOutcome.InProgress
     }
 
     private fun completionEvents(
@@ -286,14 +349,14 @@ class PassThePandas(
         }
 
         if (configuration.objective == PassThePandasObjective.FIRST_TO_FINISH && placements.isNotEmpty()) {
-            return listOf(PassThePandasEvent.TurnCompleted(newPlacements, null))
+            return listOf(PassThePandasEvent.GameCompleted(newPlacements, placements.first()))
         }
 
         val remaining = state.registry.turnOrder.filterNot(placements::contains)
         if (configuration.objective == PassThePandasObjective.COMPLETE_PLACEMENTS && remaining.size == 1) {
             val finalPlayer = remaining.single()
             newPlacements += PassThePandasEvent.Placement(finalPlayer, placements.size + 1)
-            return listOf(PassThePandasEvent.TurnCompleted(newPlacements, null))
+            return listOf(PassThePandasEvent.GameCompleted(newPlacements, placements.first()))
         }
 
         val next = requireNotNull(state.registry.nextActivePlayer(actor, placements))
@@ -336,7 +399,7 @@ class PassThePandas(
             return PassThePandas(configuration, diceSource) to PassThePandasState(
                 registry = registry,
                 diceByPlayer = players.associateWith { dicePerPlayer },
-                turn = TurnContext(players.first()),
+                status = PassThePandasStatus.AwaitingRoll(TurnContext(players.first())),
             )
         }
     }
