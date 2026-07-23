@@ -6,6 +6,7 @@ import games.core.GameConfiguration
 import games.core.GameEvent
 import games.core.GameOutcome
 import games.core.HistoryWritableState
+import games.core.InitializedGame
 import games.core.LegalIntent
 import games.core.PlayerId
 import games.core.PlayerIntent
@@ -385,13 +386,16 @@ class PassThePandas(
             players: List<PlayerId>,
             diceSource: DiceSource,
             configuration: PassThePandasConfiguration = PassThePandasConfiguration(),
-        ): Pair<PassThePandas, PassThePandasState> {
+        ): InitializedGame<PassThePandas, PassThePandasState> {
             val registry = PandaPlayers(players)
             val dicePerPlayer = configuration.startingDice.perPlayer(players.size)
-            return PassThePandas(configuration, diceSource) to PassThePandasState(
-                registry = registry,
-                diceByPlayer = players.associateWith { dicePerPlayer },
-                status = PassThePandasStatus.AwaitingRoll(TurnContext(players.first())),
+            return InitializedGame(
+                definition = PassThePandas(configuration, diceSource),
+                initialState = PassThePandasState(
+                    registry = registry,
+                    diceByPlayer = players.associateWith { dicePerPlayer },
+                    status = PassThePandasStatus.AwaitingRoll(TurnContext(players.first())),
+                ),
             )
         }
     }
