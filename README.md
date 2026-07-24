@@ -120,6 +120,7 @@ if (nextState.status is PassThePandasStatus.AwaitingPandaDistribution) {
 ## Verification and terminal playtest
 
 ```bash
+mvn spotless:apply
 mvn verify
 mvn -Pterminal test-compile exec:java
 ```
