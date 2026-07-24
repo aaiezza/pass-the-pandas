@@ -176,7 +176,6 @@ data class PassThePandasState(
     val diceByPlayer: Map<PlayerId, Int>,
     val bambooForestDice: Int = 0,
     val removedDice: Int = 0,
-    val lastRoll: List<DieFace> = emptyList(),
     val placements: List<PlayerId> = emptyList(),
     val status: PassThePandasStatus,
     override val turnNumber: TurnNumber = TurnNumber(0),
@@ -289,10 +288,8 @@ class PassThePandas(
     }
 
     override fun reduce(state: PassThePandasState, event: PassThePandasEvent): PassThePandasState = when (event) {
-        is PassThePandasEvent.DiceRolled -> state.copy(
-            lastRoll = event.faces,
-            status = PassThePandasStatus.ResolvingRoll(event.player),
-        )
+        is PassThePandasEvent.DiceRolled ->
+            state.copy(status = PassThePandasStatus.ResolvingRoll(event.player))
 
         is PassThePandasEvent.RollResolved -> state.copy(
             diceByPlayer = state.diceByPlayer + (event.player to (event.keptDice + event.forestDiceTaken)),

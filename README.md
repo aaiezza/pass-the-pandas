@@ -49,6 +49,8 @@ RuleDriven: pass-the-pandas.complete-turn
 
 The player chooses to roll but does not choose its values. The injected `DiceSource` generates those values during the initiating player-driven transition. `DiceRolled` records the realized outcome, so reducers and history replay never invoke randomness again.
 
+The complete roll belongs to that event and its transition trace rather than being duplicated in authoritative state. Rules consume the event's derived `RollResolved` consequences immediately. If pandas require another decision, the settled state retains only the positive pending-panda count needed to resume legal play. Clients that want to display or animate the roll read `DiceRolled` from the returned progression or history.
+
 Water, bamboo, and blank consequences remain one simultaneous rule-driven transition. Panda distribution is separate because the roller observes the outcome and chooses how to divide those dice. The state retains the pending panda count, turn owner, and decision actor so the game can be persisted and resumed before that choice.
 
 ## Lifecycle model

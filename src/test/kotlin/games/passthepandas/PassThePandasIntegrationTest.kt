@@ -58,6 +58,14 @@ class PassThePandasIntegrationTest {
         assertEquals(5, awaitingDistribution.diceHeldBy(grace))
         assertEquals(1, awaitingDistribution.bambooForestDice)
         assertEquals(1, awaitingDistribution.removedDice)
+        val rolled = assertInstanceOf(
+            PassThePandasEvent.DiceRolled::class.java,
+            rollProgression.steps.first().events.single(),
+        )
+        assertEquals(
+            listOf(DieFace.PANDA, DieFace.PANDA, DieFace.WATER, DieFace.BAMBOO, DieFace.BLANK),
+            rolled.faces,
+        )
         assertTrue(rollProgression.steps.first().resultingState.status is PassThePandasStatus.ResolvingRoll)
         assertTrue(rollProgression.steps.first().resultingState.decisionActors.isEmpty())
         assertEquals(actor, rollProgression.steps.first().resultingState.turnOwner)
