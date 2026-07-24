@@ -3,8 +3,7 @@ package games.passthepandas
 import games.core.GameEngine
 import games.core.GameOutcome
 import games.core.PlayerId
-import games.core.Progression
-import games.core.TransitionCause
+import games.passthepandas.presentation.ascii.renderAscii
 
 object PassThePandasTerminalPlaytest {
     @JvmStatic
@@ -19,7 +18,7 @@ object PassThePandasTerminalPlaytest {
         var state = initial
 
         println("Pass the Pandas: seeded computer self-play transition trace")
-        println(PassThePandasTerminalRenderer.render(state))
+        println(state.renderAscii("Initial authoritative state"))
         while (game.outcome(state) == GameOutcome.InProgress) {
             val actor = requireNotNull(state.currentPlayer)
             val intent =
@@ -34,7 +33,7 @@ object PassThePandasTerminalPlaytest {
                     -> error("The terminal received a state that does not await player intent: ${state.status}")
                 }
             val progression = engine.playWithTrace(state, actor, intent)
-            print(PassThePandasTerminalRenderer.render(progression))
+            println(progression.renderAscii())
             state = progression.resultingState
         }
 
@@ -52,106 +51,5 @@ object PassThePandasTerminalPlaytest {
             assignments[recipient] = assignments.getOrDefault(recipient, 0) + 1
         }
         return DistributePandas(assignments)
-    }
-}
-
-internal object PassThePandasTerminalRenderer {
-    fun render(progression: Progression<PassThePandasState, PassThePandasEvent>): String = buildString {
-        progression.steps.forEach { step ->
-            appendLine()
-            appendLine(
-                when (val cause = step.cause) {
-                    is TransitionCause.PlayerDriven -> {
-                        when (cause.intent) {
-                            RollDice -> "Player-driven: ${cause.actor.value} rolls"
-                            is DistributePandas -> "Player-driven: ${cause.actor.value} distributes pandas"
-                            else -> error("Unsupported intent: ${cause.intent}")
-                        }
-                    }
-
-                    is TransitionCause.RuleDriven -> {
-                        "Rule-driven: ${cause.rule.value}"
-                    }
-                },
-            )
-            step.events.forEach { appendLine("  ${describe(it, step.resultingState)}") }
-            append(render(step.resultingState))
-        }
-    }
-
-    private fun describe(
-        event: PassThePandasEvent,
-        state: PassThePandasState,
-    ): String = when (event) {
-        is PassThePandasEvent.DiceRolled -> {
-            event.faces.joinToString(prefix = "Rolled: ")
-        }
-
-        is PassThePandasEvent.RollResolved -> {
-            buildString {
-                append("Removed ${event.removedDice}, forest +${event.bambooDice}/-${event.forestDiceTaken}, kept ${event.keptDice}")
-                if (event.pendingPandas > 0) append("; awaiting distribution of ${event.pendingPandas} panda(s)")
-            }
-        }
-
-        is PassThePandasEvent.PandasDistributed -> {
-            val assignments =
-                state.registry.turnOrder
-                    .filter(event.assignments::containsKey)
-                    .joinToString { player -> "${player.value}→${event.assignments.getValue(player)}" }
-            "Passed ${event.assignments.values.sum()} ($assignments)"
-        }
-
-        is PassThePandasEvent.TurnCompleted -> {
-            buildString {
-                event.newPlacements.forEach { placement ->
-                    append("${placement.player.value} takes place ${placement.place}. ")
-                }
-                append("Turn passes to ${event.nextPlayer.value}")
-            }
-        }
-
-        is PassThePandasEvent.GameCompleted -> {
-            buildString {
-                event.newPlacements.forEach { placement ->
-                    append("${placement.player.value} takes place ${placement.place}. ")
-                }
-                append("Game complete; ${event.winner.value} wins")
-            }
-        }
-    }
-
-    fun render(state: PassThePandasState): String = buildString {
-        appendLine("  Status: ${describeStatus(state.status)}")
-        appendLine("  Dice: ${state.registry.turnOrder.joinToString { "${it.value}=${state.diceHeldBy(it)}" }}")
-        appendLine("  Bamboo forest: ${state.bambooForestDice}; removed: ${state.removedDice}")
-        if (state.pendingPandas > 0) appendLine("  Pending panda distribution: ${state.pendingPandas}")
-        if (state.placements.isNotEmpty()) {
-            appendLine("  Places: ${state.placements.joinToString { it.value }}")
-        }
-        append("  Turn owner: ${state.turnOwner?.value ?: "none"}; decision actors: ")
-        append("${state.decisionActors.joinToString { it.value }.ifEmpty { "none" }}\n")
-    }
-
-    private fun describeStatus(status: PassThePandasStatus): String = when (status) {
-        is PassThePandasStatus.AwaitingRoll -> {
-            "awaiting roll"
-        }
-
-        is PassThePandasStatus.ResolvingRoll -> {
-            "resolving ${status.player.value}'s roll"
-        }
-
-        is PassThePandasStatus.AwaitingPandaDistribution -> {
-            "awaiting ${status.turn.owner.value}'s distribution of ${status.pandas} panda(s)"
-        }
-
-        is PassThePandasStatus.ResolvingPandaDistribution -> {
-            "resolving ${status.player.value}'s panda distribution"
-        }
-
-        is PassThePandasStatus.Completed -> {
-            "complete; ${status.winner.value} won"
-        }
     }
 }

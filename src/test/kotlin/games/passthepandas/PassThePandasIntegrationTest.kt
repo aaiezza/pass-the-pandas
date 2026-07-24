@@ -7,6 +7,7 @@ import games.core.PlayerId
 import games.core.RuleId
 import games.core.TransitionCause
 import games.core.TurnContext
+import games.passthepandas.presentation.ascii.renderAscii
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -174,7 +175,7 @@ class PassThePandasIntegrationTest {
                 ),
             )
 
-        val rendered = PassThePandasTerminalRenderer.render(progression)
+        val rendered = progression.renderAscii()
 
         assertTrue(rendered.contains("Passed 2 (grace→1, katherine→1)"))
     }

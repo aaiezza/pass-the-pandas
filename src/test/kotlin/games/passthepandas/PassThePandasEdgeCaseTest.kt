@@ -5,6 +5,7 @@ import games.core.GameOutcome
 import games.core.IllegalIntentException
 import games.core.PlayerId
 import games.core.TurnContext
+import games.passthepandas.presentation.ascii.renderAscii
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -37,7 +38,7 @@ class PassThePandasEdgeCaseTest {
         assertEquals(
             GameOutcome.PlayerWon(ada),
             game.outcome(completed),
-            PassThePandasTerminalRenderer.render(completed),
+            completed.renderAscii(),
         )
         assertEquals(listOf(ada), completed.placements)
         assertEquals(0, completed.diceHeldBy(ada))

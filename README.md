@@ -88,6 +88,20 @@ DiceSource { count -> List(count) { DieFace.WATER } }
 
 Persist and replay the emitted events—not the random source’s internal state—to reproduce completed turns.
 
+## ASCII presentation
+
+ASCII rendering is an opt-in presentation adapter rather than behavior on the core state:
+
+```kotlin
+import games.passthepandas.presentation.ascii.renderAscii
+
+println(state.renderAscii())
+```
+
+The renderer presents player dice pools, placements, the bamboo forest, removed dice, pending pandas, turn ownership, and decision actors as deterministic component tables. Annotations target real component identities: a particular player's dice pool or one of the shared resource pools. The authoritative model currently tracks conserved dice counts rather than individual die identities, so the presentation layer deliberately does not invent `DieId` values. Annotations remain outside authoritative state, history, legality, and replay.
+
+Roll events use compact semantic symbols—`🐼` for panda, `💧` for water, `🌱` for bamboo, and `◻️` for blank. They appear only in descriptive trace text, not fixed-width table cells, so terminal-dependent emoji widths cannot distort the component layout.
+
 ## Usage
 
 ```kotlin
